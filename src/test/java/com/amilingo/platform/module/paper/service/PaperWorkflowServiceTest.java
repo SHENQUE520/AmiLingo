@@ -46,6 +46,35 @@ class PaperWorkflowServiceTest {
 
     private Paper paper(){return Paper.builder().id(1L).userId(7L).title("论文").status("WRITING").topicStatus("DRAFT").build();}
 
+    @Test void outlineRejectsDescendantAsParent() {
+        when(access.requireEdit(1L,7L)).thenReturn(paper());
+        when(outlineRepo.findById(10L)).thenReturn(Optional.of(PaperOutlineSection.builder().id(10L).paperId(1L).build()));
+        when(outlineRepo.findById(11L)).thenReturn(Optional.of(PaperOutlineSection.builder().id(11L).paperId(1L).parentId(10L).build()));
+        assertThrows(IllegalArgumentException.class,()->service.updateOutline(10L,new OutlineSectionRequest(7L,11L,"chapter",null,1)));verify(outlineRepo,never()).save(any());
+    }
+    @Test void feedbackRejectsDeadlineBeforeFeedback() {
+        when(access.requireEdit(1L,7L)).thenReturn(paper());
+        assertThrows(IllegalArgumentException.class,()->service.createFeedback(1L,new FeedbackRequest(7L,null,null,"导师",LocalDate.of(2026,2,2),null,"修改",null,LocalDate.of(2026,2,1),List.of())));verify(feedbackRepo,never()).save(any());
+    }
+    @Test void resolutionRequiresReplyAndLaterVersionAndCanReopen() {
+        when(access.requireEdit(1L,7L)).thenReturn(paper());
+        var f=PaperFeedback.builder().id(2L).paperId(1L).draftVersionId(3L).status("PENDING").build();
+        when(feedbackRepo.findById(2L)).thenReturn(Optional.of(f));when(feedbackRepo.save(any())).thenAnswer(i->i.getArgument(0));
+        when(versionRepo.findById(3L)).thenReturn(Optional.of(PaperDraftVersion.builder().paperId(1L).versionNo(1).build()));
+        when(versionRepo.findById(4L)).thenReturn(Optional.of(PaperDraftVersion.builder().paperId(1L).versionNo(2).build()));
+        assertThrows(IllegalArgumentException.class,()->service.updateFeedbackProgress(2L,new FeedbackProgressRequest(7L,"RESOLVED","已修改",3L)));
+        assertThrows(IllegalArgumentException.class,()->service.updateFeedbackProgress(2L,new FeedbackProgressRequest(7L,"RESOLVED"," ",4L)));
+        service.updateFeedbackProgress(2L,new FeedbackProgressRequest(7L,"RESOLVED","已补实验",4L));assertNotNull(f.getResolvedAt());assertEquals(4L,f.getResolvedVersionId());
+        service.updateFeedbackProgress(2L,new FeedbackProgressRequest(7L,"IN_PROGRESS","继续修改",null));assertNull(f.getResolvedAt());assertNull(f.getResolvedVersionId());
+    }
+    @Test void restoreCreatesNewSnapshotAndPreservesSource() {
+        when(access.requireEdit(1L,7L)).thenReturn(paper());
+        var original=PaperDraftVersion.builder().id(3L).paperId(1L).versionNo(1).content("原稿").currentVersion(false).build();
+        var current=PaperDraftVersion.builder().id(4L).paperId(1L).versionNo(2).content("新稿").currentVersion(true).build();
+        when(versionRepo.findById(3L)).thenReturn(Optional.of(original));when(versionRepo.findByPaperIdAndCurrentVersionTrue(1L)).thenReturn(Optional.of(current));when(versionRepo.findFirstByPaperIdOrderByVersionNoDesc(1L)).thenReturn(Optional.of(current));when(versionRepo.save(any())).thenAnswer(i->i.getArgument(0));
+        var restored=service.restoreVersion(3L,new RestoreVersionRequest(7L,null));assertEquals(3,restored.getVersionNo());assertEquals("原稿",restored.getContent());assertFalse(current.getCurrentVersion());assertEquals(1,original.getVersionNo());assertTrue(restored.getCurrentVersion());verify(paperRepo).lockById(1L);
+    }
+
     private PaperSubmission active(String status) {
         PaperSubmission s=PaperSubmission.builder().id(10L).paperId(1L).roundNo(1).status(status).submissionDate(LocalDate.of(2026,1,1)).build();
         when(submissionRepo.findById(10L)).thenReturn(Optional.of(s));

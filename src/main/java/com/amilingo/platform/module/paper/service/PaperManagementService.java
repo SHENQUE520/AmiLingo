@@ -45,10 +45,12 @@ public class PaperManagementService {
     public List<PaperAttachment> attachments(Long paperId,Long actor,String category){access.requireRead(paperId,actor);return category==null||category.isBlank()?attachmentRepo.findByPaperIdAndStatusOrderByCreatedAtDesc(paperId,"ACTIVE"):attachmentRepo.findByPaperIdAndCategoryAndStatusOrderByCreatedAtDesc(paperId,category,"ACTIVE");}
 
     @Transactional public PaperCollaborator addCollaborator(Long paperId,CollaboratorRequest r){access.requireOwner(paperId,r.actorUserId());
+        if(r.actorUserId().equals(r.userId()))throw new IllegalArgumentException("论文所有者不能作为普通协作者重复添加");
         if(collaboratorRepo.findByPaperIdAndUserId(paperId,r.userId()).isPresent())throw new IllegalArgumentException("协作者已存在");
         return collaboratorRepo.save(PaperCollaborator.builder().paperId(paperId).userId(r.userId()).role(r.role()).status("ACTIVE").invitedBy(r.actorUserId()).build());}
-    @Transactional public PaperCollaborator updateCollaborator(Long id,CollaboratorUpdateRequest r){PaperCollaborator c=collaboratorRepo.findById(id).orElseThrow(()->new IllegalArgumentException("协作者不存在"));access.requireOwner(c.getPaperId(),r.actorUserId());if(r.role()!=null)c.setRole(r.role());if(r.status()!=null)c.setStatus(r.status());return collaboratorRepo.save(c);}
-    @Transactional public void removeCollaborator(Long id,Long actor){PaperCollaborator c=collaboratorRepo.findById(id).orElseThrow(()->new IllegalArgumentException("协作者不存在"));access.requireOwner(c.getPaperId(),actor);collaboratorRepo.delete(c);}
+    @Transactional public PaperCollaborator updateCollaborator(Long id,CollaboratorUpdateRequest r){PaperCollaborator c=collaboratorRepo.findById(id).orElseThrow(()->new IllegalArgumentException("协作者不存在"));access.requireOwner(c.getPaperId(),r.actorUserId());protectOwner(c,r.actorUserId());if(r.role()!=null)c.setRole(r.role());if(r.status()!=null)c.setStatus(r.status());return collaboratorRepo.save(c);}
+    @Transactional public void removeCollaborator(Long id,Long actor){PaperCollaborator c=collaboratorRepo.findById(id).orElseThrow(()->new IllegalArgumentException("协作者不存在"));access.requireOwner(c.getPaperId(),actor);protectOwner(c,actor);collaboratorRepo.delete(c);}
+    private void protectOwner(PaperCollaborator c,Long actor){if(actor.equals(c.getUserId()))throw new IllegalArgumentException("不能移除或降级论文所有者");}
     public List<PaperCollaborator> collaborators(Long paperId,Long actor){access.requireOwner(paperId,actor);return collaboratorRepo.findByPaperIdOrderByCreatedAtAsc(paperId);}
 
     public Page<Paper> search(PaperSearchRequest r){

@@ -65,4 +65,21 @@ class AcademicHttpTest {
         mvc.perform(multipart("/api/paper/3/files").file(new MockMultipartFile("file",new byte[1024*1024+1]))).andExpect(status().isBadRequest());
         clear();mvc.perform(get("/api/paper/3/files/"+id)).andExpect(status().isUnauthorized());
     }
+    @Test void realPaperAccessProtectsFilesAndRevokedCollaborators() throws Exception {
+        var papers=mock(PaperRepository.class);var collaborators=mock(PaperCollaboratorRepository.class);
+        when(papers.findById(3L)).thenReturn(Optional.of(Paper.builder().id(3L).userId(1L).build()));
+        var collaborator=PaperCollaborator.builder().paperId(3L).userId(2L).role("VIEWER").status("ACTIVE").build();
+        when(collaborators.findByPaperIdAndUserId(3L,2L)).thenReturn(Optional.of(collaborator));
+        security=new AcademicSecurity(new PaperAccessService(papers,collaborators),patentRepo,mock(ResearchProjectRepository.class),mock(ProjectMemberRepository.class),mock(ProjectDeliverableRepository.class),mock(PatentInventorRepository.class));
+        var blobs=mock(AcademicFileRepository.class);var attachments=mock(PaperAttachmentRepository.class);
+        var file=new AcademicFile();file.setId("file1");file.setDomain("paper");file.setOwnerId(3L);file.setRecordId(9L);file.setName("test.txt");file.setContent(new byte[]{1,2});
+        when(blobs.findById("file1")).thenReturn(Optional.of(file));
+        when(attachments.findById(9L)).thenReturn(Optional.of(PaperAttachment.builder().id(9L).paperId(3L).storageKey("file1").status("ACTIVE").build()));
+        mvc=MockMvcBuilders.standaloneSetup(proxy(new AcademicFileController(security,blobs,attachments,mock(PatentDocumentRepository.class),mock(ProjectDeliverableRepository.class)))).setControllerAdvice(new AcademicHttpErrors()).build();
+        login(2);mvc.perform(get("/api/paper/3/files/file1")).andExpect(status().isOk()).andExpect(content().bytes(new byte[]{1,2}));
+        mvc.perform(multipart("/api/paper/3/files").file(new MockMultipartFile("file","test.txt","text/plain",new byte[]{1}))).andExpect(status().isForbidden());verify(blobs,never()).save(any());
+        collaborator.setStatus("INACTIVE");mvc.perform(get("/api/paper/3/files/file1")).andExpect(status().isForbidden());
+        login(5);mvc.perform(get("/api/paper/3/files/file1")).andExpect(status().isForbidden());
+        login(1);mvc.perform(get("/api/paper/3/files/file1")).andExpect(status().isOk());
+    }
 }

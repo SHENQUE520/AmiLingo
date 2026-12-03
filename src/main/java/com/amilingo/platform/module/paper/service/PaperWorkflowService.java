@@ -55,6 +55,15 @@ public class PaperWorkflowService {
         ownedPaper(s.getPaperId(), r.actorUserId());
         validateParent(s.getPaperId(), r.parentId());
         if (sectionId.equals(r.parentId())) throw new IllegalArgumentException("章节不能以自身为父章节");
+        java.util.Set<Long> visited = new java.util.HashSet<>();
+        Long ancestor = r.parentId();
+        while (ancestor != null) {
+            if (sectionId.equals(ancestor) || !visited.add(ancestor))
+                throw new IllegalArgumentException("大纲章节不能形成循环引用");
+            PaperOutlineSection parent = outline(ancestor);
+            if (!s.getPaperId().equals(parent.getPaperId())) throw new IllegalArgumentException("父章节不属于当前论文");
+            ancestor = parent.getParentId();
+        }
         s.setParentId(r.parentId()); s.setTitle(r.title()); s.setSummary(r.summary());
         if (r.sortOrder() != null) s.setSortOrder(r.sortOrder());
         return outlineRepo.save(s);
@@ -77,7 +86,7 @@ public class PaperWorkflowService {
 
     @Transactional
     public PaperDraftVersion createVersion(Long paperId, DraftVersionRequest r) {
-        Paper p = ownedPaper(paperId, r.actorUserId());
+        Paper p = lockedPaper(paperId, r.actorUserId());
         versionRepo.findByPaperIdAndCurrentVersionTrue(paperId).ifPresent(old -> {
             old.setCurrentVersion(false); versionRepo.save(old);
         });
@@ -155,6 +164,8 @@ public class PaperWorkflowService {
     @Transactional
     public PaperFeedback createFeedback(Long paperId, FeedbackRequest r) {
         ownedPaper(paperId, r.actorUserId()); validateVersion(paperId, r.draftVersionId());
+        if (r.dueDate() != null && r.dueDate().isBefore(r.feedbackDate()))
+            throw new IllegalArgumentException("反馈截止日期不能早于反馈日期");
         return feedbackRepo.save(PaperFeedback.builder().paperId(paperId).draftVersionId(r.draftVersionId())
                 .feedbackUserId(r.feedbackUserId()).feedbackAuthor(r.feedbackAuthor()).feedbackDate(r.feedbackDate())
                 .subject(r.subject()).content(r.content()).modificationRequirement(r.modificationRequirement())
@@ -167,6 +178,12 @@ public class PaperWorkflowService {
         validateVersion(f.getPaperId(), r.resolvedVersionId());
         if ("RESOLVED".equals(r.status()) && r.resolvedVersionId() == null)
             throw new IllegalArgumentException("解决反馈时必须关联修改后的论文版本");
+        if ("RESOLVED".equals(r.status())) {
+            if (r.studentReply() == null || r.studentReply().isBlank())
+                throw new IllegalArgumentException("解决反馈时必须填写处理说明");
+            if (f.getDraftVersionId() != null && version(r.resolvedVersionId()).getVersionNo() <= version(f.getDraftVersionId()).getVersionNo())
+                throw new IllegalArgumentException("解决版本必须晚于反馈所针对的版本");
+        }
         f.setStatus(r.status()); f.setStudentReply(r.studentReply()); f.setResolvedVersionId(r.resolvedVersionId());
         f.setResolvedAt("RESOLVED".equals(r.status()) ? LocalDateTime.now() : null);
         return feedbackRepo.save(f);

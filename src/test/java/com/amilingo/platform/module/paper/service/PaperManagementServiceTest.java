@@ -25,6 +25,19 @@ class PaperManagementServiceTest {
         AuthorRequest r=new AuthorRequest(7L,null,"作者","学校",1,false,false,"实验");
         assertThrows(IllegalArgumentException.class,()->service.addAuthor(1L,r));verify(authorRepo,never()).save(any());}
 
+    @Test void ownerCannotBeAddedDemotedOrRemoved() {
+        var owner=PaperCollaborator.builder().id(9L).paperId(1L).userId(7L).role("OWNER").status("ACTIVE").build();when(collaboratorRepo.findById(9L)).thenReturn(Optional.of(owner));
+        assertThrows(IllegalArgumentException.class,()->service.addCollaborator(1L,new CollaboratorRequest(7L,7L,"VIEWER")));
+        assertThrows(IllegalArgumentException.class,()->service.updateCollaborator(9L,new CollaboratorUpdateRequest(7L,"VIEWER","INACTIVE")));
+        assertThrows(IllegalArgumentException.class,()->service.removeCollaborator(9L,7L));verify(collaboratorRepo,never()).save(any());verify(collaboratorRepo,never()).delete(any());
+    }
+    @Test void venueOwnerCanMaintainAndDeleteVenue() {
+        var venue=PublicationVenue.builder().id(3L).ownerUserId(7L).build();when(venueRepo.findById(3L)).thenReturn(Optional.of(venue));when(venueRepo.save(any())).thenAnswer(i->i.getArgument(0));
+        var request=new VenueRequest(7L,"期刊","JOURNAL",null,null,null,null,null,null,null,false,false,null,30,BigDecimal.ZERO,"CNY",null);
+        assertEquals("期刊",service.updateVenue(3L,request).getName());service.deleteVenue(3L,7L);verify(venueRepo).delete(venue);
+        assertThrows(SecurityException.class,()->service.deleteVenue(3L,8L));verify(venueRepo,times(1)).delete(venue);
+    }
+
     @Test void attachmentMetadataIsStored(){when(attachmentRepo.save(any())).thenAnswer(i->i.getArgument(0));
         PaperAttachment a=service.addAttachment(1L,new AttachmentRequest(7L,null,"MANUSCRIPT","paper.pdf","application/pdf",100L,"papers/key",null,"sha256",1));
         assertEquals("papers/key",a.getStorageKey());assertEquals("ACTIVE",a.getStatus());verify(access).requireEdit(1L,7L);}
